@@ -1,0 +1,107 @@
+pipeline:
+  name: Artifact Reuse
+  identifier: Artifact_Reuse
+  # Change these two to your own organization and project.
+  orgIdentifier: Playground
+  projectIdentifier: tidbits
+  properties:
+    ci:
+      codebase:
+        # Your GitHub connector, and your copy of this repo.
+        # The README explains what goes in both lines.
+        connectorRef: Github_Public
+        repoName: harness-community/ci-tidbits-artifact-reuse
+        build: <+input>
+  stages:
+    # Stage 1 makes two files, and shares them.
+    - stage:
+        name: Build
+        identifier: build
+        type: CI
+        spec:
+          cloneCodebase: true
+          platform:
+            os: Linux
+            arch: Amd64
+          runtime:
+            type: Cloud
+            spec: {}
+          execution:
+            steps:
+              - step:
+                  name: Build App
+                  identifier: build_app
+                  type: Run
+                  spec:
+                    shell: Bash
+                    command: |-
+                      python3 -m zipapp movie_night -o movie-night.pyz
+                      sha256sum movie-night.pyz
+              - step:
+                  name: Scan Code
+                  identifier: scan_code
+                  type: Run
+                  spec:
+                    shell: Bash
+                    command: |-
+                      python3 -m pip install -q bandit==1.9.4
+                      python3 -m bandit -r movie_night -f txt -o scan-report.txt
+              - step:
+                  name: Share Files
+                  identifier: share_files
+                  type: Run
+                  spec:
+                    shell: Bash
+                    command: |-
+                      curl -fsSL https://raw.githubusercontent.com/harness/cli/main/install.sh | sh -s -- --core --non-interactive --install-dir /usr/local/bin
+                      export PATH="/usr/local/bin:$PATH"
+                      harness push pipeline_artifact movie-night.pyz scan-report.txt
+    # Stage 2 runs on a new machine, and doesn't copy the code.
+    - stage:
+        name: Release
+        identifier: release
+        type: CI
+        spec:
+          cloneCodebase: false
+          platform:
+            os: Linux
+            arch: Amd64
+          runtime:
+            type: Cloud
+            spec: {}
+          execution:
+            steps:
+              - step:
+                  name: Look First
+                  identifier: look_first
+                  type: Run
+                  spec:
+                    shell: Bash
+                    command: |-
+                      echo "Files in this stage: $(ls | wc -l)"
+              - step:
+                  name: Get Files
+                  identifier: get_files
+                  type: Run
+                  spec:
+                    shell: Bash
+                    command: |-
+                      curl -fsSL https://raw.githubusercontent.com/harness/cli/main/install.sh | sh -s -- --core --non-interactive --install-dir /usr/local/bin
+                      export PATH="/usr/local/bin:$PATH"
+                      harness pull pipeline_artifact movie-night.pyz
+                      harness pull pipeline_artifact scan-report.txt
+                      sha256sum movie-night.pyz
+              - step:
+                  name: Read Report
+                  identifier: read_report
+                  type: Run
+                  spec:
+                    shell: Bash
+                    command: cat scan-report.txt
+              - step:
+                  name: Run App
+                  identifier: run_app
+                  type: Run
+                  spec:
+                    shell: Bash
+                    command: python3 movie-night.pyz
